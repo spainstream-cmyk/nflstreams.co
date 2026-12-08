@@ -344,7 +344,7 @@ body { padding-bottom: var(--bottom-ad-bar); }
   </section>
   <section id="schedule" aria-labelledby="schedule-title" hidden>
     <div class="heading">
-      <div><h1 id="schedule-title">Sports schedule</h1><p>Match times (PKT) · Refreshes every 30 seconds</p></div>
+      <div><h1 id="schedule-title">Sports schedule</h1><p>Match times as listed by FlyEmbed · Refreshes every 30 seconds</p></div>
       <div class="dropdown-actions">
         <button type="button" id="refresh">Refresh</button>
         <a class="source-link" href="index.html">← Back to Schedule</a>
@@ -423,7 +423,7 @@ function setPageMetadata(title, description) {
 
 
 
-const api = "/api/schedule";
+const api = "https://flyembed-panel.pages.dev/flyembed/matches";
 const byId = id => document.getElementById(id);
 const sports = [
   ["NBA", "🏀", /^nba\b/i], ["NHL", "🏒", /^nhl\b/i], ["MLB", "⚾", /^mlb\b/i],
@@ -456,41 +456,22 @@ function node(tag, content, className) {
 function secure(value) {
   try {
     const url = new URL(value);
-    if (url.protocol === "http:" && url.hostname === "sportsguru.st") url.protocol = "https:";
     return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
   } catch {
     return "";
   }
 }
 
-const kickoffTime = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Karachi", day: "numeric", month: "short",
-  hour: "numeric", minute: "2-digit", hour12: true
-});
 
 function normalize(data) {
-  const events = Array.isArray(data.events) ? data.events :
-    Array.isArray(data.groups) ? data.groups.flatMap(group =>
-      (group.events || []).map(event => ({
-        ...event, league: event.league || group.label, category: event.category || group.category
-      }))) : null;
-  if (!events) throw new Error("Invalid SportsGuru schedule");
-  const rows = events.filter(event => event?.id).map(event => ({
-    id: String(event.id),
-    title: event.title,
-    league: event.league || event.category || "",
-    category: event.category || "",
-    teamOne: event.away,
-    teamTwo: event.home,
-    teamOneLogo: event.awayBadge,
-    teamTwoLogo: event.homeBadge,
-    start: Date.parse(event.startsAt),
-    live: /^(live|in|in.progress)$/i.test(event.status),
-    sources: Array.isArray(event.sources) ? event.sources : []
-  }));
-  return [...new Map(rows.map(match => [match.id, match])).values()]
-    .sort((a, b) => Number(b.live) - Number(a.live) ||
-      (a.start || Infinity) - (b.start || Infinity));
+  if (!Array.isArray(data?.matches)) throw new Error("Invalid FlyEmbed schedule");
+  return data.matches.filter(match => match && match.id != null).map(match => ({
+    id: String(match.id), title: match.title, league: match.league || "",
+    category: match.category || "", teamOne: match.teamOne, teamTwo: match.teamTwo,
+    teamOneLogo: match.teamOneLogo, teamTwoLogo: match.teamTwoLogo,
+    kickoff: [match.date, match.time].filter(Boolean).join(" "),
+    sources: secure(match.iframeUrl) ? [{url: match.iframeUrl, name: "Link 1", isPrimary: true}] : []
+  })).sort((a, b) => a.kickoff.localeCompare(b.kickoff));
 }
 
 let updatedAt = "";
@@ -502,14 +483,10 @@ async function getSchedule() {
   if (!response.ok) throw new Error("Schedule request failed");
   const data = await response.json();
   const rows = normalize(data);
-  const timestamp = Date.parse(data.updatedAt);
-  updatedAt = Number.isFinite(timestamp) ? "Feed updated " + kickoffFormatter.format(timestamp) + " PKT" : "";
+  updatedAt = "Last synced " + new Date().toLocaleTimeString([], {hour12: false});
   return rows;
 }
 
-const kickoffFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Karachi", dateStyle: "medium", timeStyle: "short"
-});
 
 function title(match) {
   return match.teamOne && match.teamTwo ?
@@ -517,8 +494,7 @@ function title(match) {
 }
 
 function time(match) {
-  if (match.live) return "LIVE";
-  return Number.isFinite(match.start) ? kickoffTime.format(match.start) : "Time pending";
+  return match.kickoff || "Time pending";
 }
 
 function card(match) {
