@@ -318,7 +318,7 @@ function setPageMetadata(title, description) {
 
 
 
-const api = "/api/schedule";
+const api = "https://flyembed-panel.pages.dev/flyembed/matches";
 const byId = id => document.getElementById(id);
 const sports = [
   ["NBA", "🏀", /^nba\b/i], ["NHL", "🏒", /^nhl\b/i], ["MLB", "⚾", /^mlb\b/i],
@@ -346,7 +346,6 @@ function node(tag, content, className) {
 function secure(value) {
   try {
     const url = new URL(value);
-    if (url.protocol === "http:" && url.hostname === "sportsguru.st") url.protocol = "https:";
     return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
   } catch {
     return "";
@@ -354,28 +353,14 @@ function secure(value) {
 }
 
 function normalize(data) {
-  const events = Array.isArray(data.events) ? data.events :
-    Array.isArray(data.groups) ? data.groups.flatMap(group =>
-      (group.events || []).map(event => ({
-        ...event, league: event.league || group.label, category: event.category || group.category
-      }))) : null;
-  if (!events) throw new Error("Invalid SportsGuru schedule");
-  const rows = events.filter(event => event?.id).map(event => ({
-    id: String(event.id),
-    title: event.title,
-    league: event.league || event.category || "",
-    category: event.category || "",
-    teamOne: event.away,
-    teamTwo: event.home,
-    teamOneLogo: event.awayBadge,
-    teamTwoLogo: event.homeBadge,
-    start: Date.parse(event.startsAt),
-    live: /^(live|in|in.progress)$/i.test(event.status),
-    sources: Array.isArray(event.sources) ? event.sources : []
-  }));
-  return [...new Map(rows.map(match => [match.id, match])).values()]
-    .sort((a, b) => Number(b.live) - Number(a.live) ||
-      (a.start || Infinity) - (b.start || Infinity));
+  if (!Array.isArray(data?.matches)) throw new Error("Invalid FlyEmbed schedule");
+  return data.matches.filter(match => match && match.id != null).map(match => ({
+    id: String(match.id), title: match.title, league: match.league || "",
+    category: match.category || "", teamOne: match.teamOne, teamTwo: match.teamTwo,
+    teamOneLogo: match.teamOneLogo, teamTwoLogo: match.teamTwoLogo,
+    kickoff: [match.date, match.time].filter(Boolean).join(" "),
+    sources: secure(match.iframeUrl) ? [{url: match.iframeUrl, name: "Link 1", isPrimary: true}] : []
+  })).sort((a, b) => a.kickoff.localeCompare(b.kickoff));
 }
 
 let updatedAt = "";
@@ -387,14 +372,10 @@ async function getSchedule() {
   if (!response.ok) throw new Error("Schedule request failed");
   const data = await response.json();
   const rows = normalize(data);
-  const timestamp = Date.parse(data.updatedAt);
-  updatedAt = Number.isFinite(timestamp) ? "Feed updated " + kickoffFormatter.format(timestamp) + " PKT" : "";
+  updatedAt = "Last synced " + new Date().toLocaleTimeString([], {hour12: false});
   return rows;
 }
 
-const kickoffFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Karachi", dateStyle: "medium", timeStyle: "short"
-});
 
 function title(match) {
   return match.teamOne && match.teamTwo ?
@@ -403,7 +384,7 @@ function title(match) {
 
 function renderWatch() {
   const id = new URLSearchParams(location.search).get("match");
-  const match = matches.find(item => String(item.id) === id);
+  const match = matches.find(item => String(item.id) === (id || "").replace(/^espn-/, ""));
   const screen = byId("screen");
   const sources = byId("sources");
   byId("watch-status").textContent = state === "error" ? "Refresh failed. Retrying automatically." : updatedAt;
@@ -418,9 +399,7 @@ function renderWatch() {
     return;
   }
   byId("match-title").textContent = title(match);
-  const details = [match.league, Number.isFinite(match.start) ?
-    new Intl.DateTimeFormat("en-GB", {timeZone: "Asia/Karachi", dateStyle: "medium", timeStyle: "short"})
-      .format(match.start) + " PKT" : ""].filter(Boolean);
+  const details = [match.league, match.kickoff].filter(Boolean);
   byId("match-details").textContent = details.join(" · ");
   setPageMetadata(title(match) + " | StreamEast Match Stream",
     "View the match details and available stream sources for " + title(match) +
